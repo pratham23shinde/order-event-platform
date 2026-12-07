@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { StoreService } from './core/store.service';
+import { ThemeService } from './core/theme.service';
 import { ToastService } from './core/toast.service';
 import { IconComponent, IconName } from './shared/icon.component';
 
@@ -82,6 +83,12 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
             <span class="conn-dot"></span>
             {{ store.online() ? 'Live' : 'Reconnecting' }}
           </span>
+
+          <button type="button" class="theme-toggle" (click)="theme.toggle()"
+                  [attr.aria-label]="theme.isDark() ? 'Switch to light mode' : 'Switch to dark mode'"
+                  [attr.aria-pressed]="theme.isDark()" [title]="theme.isDark() ? 'Light mode' : 'Dark mode'">
+            <app-icon [name]="theme.isDark() ? 'sun' : 'moon'" [size]="18" />
+          </button>
         </header>
 
         <main class="content">
@@ -154,8 +161,18 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
     .avatar {
       width: 34px; height: 34px; border-radius: 50%;
       display: grid; place-items: center;
-      background: var(--ink); color: #fff; font-weight: 600;
+      background: var(--ink); color: var(--on-ink); font-weight: 600;
     }
+    .theme-toggle {
+      display: inline-grid; place-items: center; flex-shrink: 0;
+      width: 40px; height: 40px; border-radius: 12px;
+      border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+      transition: background-color 0.2s var(--ease), color 0.2s var(--ease), transform 0.2s var(--ease-spring);
+    }
+    .theme-toggle:hover { background: var(--surface-2); color: var(--ink); }
+    .theme-toggle:active { transform: scale(0.92); }
+    .theme-toggle app-icon { animation: spin-in 0.5s var(--ease) both; }
+    @keyframes spin-in { from { transform: rotate(-90deg) scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
 
     /* Workspace */
     .workspace { min-width: 0; display: flex; flex-direction: column; }
@@ -163,7 +180,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
       position: sticky; top: 0; z-index: 5;
       display: flex; align-items: center; gap: 20px;
       padding: 18px 32px;
-      background: rgba(245, 246, 250, 0.85);
+      background: var(--topbar-bg);
       backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--line);
     }
@@ -228,6 +245,7 @@ export class App {
   readonly store = inject(StoreService);
   readonly toasts = inject(ToastService);
   private readonly router = inject(Router);
+  readonly theme = inject(ThemeService);
 
   readonly nav = NAV;
 

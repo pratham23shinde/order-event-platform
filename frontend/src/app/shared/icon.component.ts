@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 export type IconName =
-  | 'layout' | 'box' | 'receipt' | 'layers' | 'check' | 'x' | 'alert' | 'search' | 'arrow' | 'cart';
+  | 'layout' | 'box' | 'receipt' | 'layers' | 'check' | 'x' | 'alert' | 'search' | 'arrow' | 'cart'
+  | 'sun' | 'moon';
 
 /** Inline stroke icons (24x24 grid), so no icon font or image request is needed. */
 @Component({
@@ -41,6 +42,13 @@ export type IconName =
           <path d="m21 21-4.3-4.3" />
         }
         @case ('arrow') { <path d="M5 12h14M13 6l6 6-6 6" /> }
+        @case ('sun') {
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        }
+        @case ('moon') {
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+        }
         @case ('cart') {
           <circle cx="9" cy="20" r="1.5" />
           <circle cx="18" cy="20" r="1.5" />

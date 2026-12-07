@@ -151,10 +151,10 @@ export class InventoryComponent {
     const out = stock.filter((s) => s.available === 0).length;
     const low = stock.filter((s) => s.available > 0 && s.available <= LOW_STOCK_THRESHOLD).length;
     return [
-      { label: 'Units available', value: units, icon: 'layers', tint: '#eef2ff', ink: '#4f46e5' },
-      { label: 'Products tracked', value: stock.length, icon: 'box', tint: '#ecfeff', ink: '#0891b2' },
-      { label: 'Running low', value: low, icon: 'alert', tint: '#fffbeb', ink: '#b45309' },
-      { label: 'Out of stock', value: out, icon: 'x', tint: '#fef2f2', ink: '#dc2626' },
+      { label: 'Units available', value: units, icon: 'layers', tint: 'var(--brand-50)', ink: 'var(--brand)' },
+      { label: 'Products tracked', value: stock.length, icon: 'box', tint: 'var(--info-50)', ink: 'var(--info)' },
+      { label: 'Running low', value: low, icon: 'alert', tint: 'var(--warn-50)', ink: 'var(--warn)' },
+      { label: 'Out of stock', value: out, icon: 'x', tint: 'var(--bad-50)', ink: 'var(--bad)' },
     ];
   });
 

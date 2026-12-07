@@ -149,7 +149,7 @@ interface Kpi {
       display: flex; align-items: stretch; gap: 8px; padding: 8px 18px 4px;
     }
     .stage {
-      flex: 1; display: flex; flex-direction: column; gap: 4px;
+      flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px;
       padding: 16px; border-radius: 14px; background: var(--surface-2);
       border: 1px solid var(--line-2);
     }
@@ -212,19 +212,19 @@ export class DashboardComponent {
     const units = this.store.stock().reduce((sum, s) => sum + s.available, 0);
     return [
       {
-        label: 'Total orders', value: total, icon: 'receipt', tint: '#eef2ff', ink: '#4f46e5',
+        label: 'Total orders', value: total, icon: 'receipt', tint: 'var(--brand-50)', ink: 'var(--brand)',
         hint: `${this.pending()} awaiting stock check`,
       },
       {
-        label: 'Confirmed', value: this.confirmed(), icon: 'check', tint: '#ecfdf5', ink: '#059669',
+        label: 'Confirmed', value: this.confirmed(), icon: 'check', tint: 'var(--ok-50)', ink: 'var(--ok)',
         hint: this.share(this.confirmed(), total),
       },
       {
-        label: 'Declined', value: this.rejected(), icon: 'x', tint: '#fef2f2', ink: '#dc2626',
+        label: 'Declined', value: this.rejected(), icon: 'x', tint: 'var(--bad-50)', ink: 'var(--bad)',
         hint: this.share(this.rejected(), total),
       },
       {
-        label: 'Units available', value: units, icon: 'layers', tint: '#fffbeb', ink: '#b45309',
+        label: 'Units available', value: units, icon: 'layers', tint: 'var(--warn-50)', ink: 'var(--warn)',
         hint: `${this.store.lowStock().length} products running low`,
       },
     ];
