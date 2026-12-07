@@ -1,393 +1,245 @@
-import { CurrencyPipe, DatePipe } from '@angular/common';
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ApiService } from './api.service';
-import { Order, Product, StockItem } from './models';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
+import { StoreService } from './core/store.service';
+import { ToastService } from './core/toast.service';
+import { IconComponent, IconName } from './shared/icon.component';
 
-type View = 'dashboard' | 'products' | 'orders' | 'inventory';
+interface NavItem {
+  path: string;
+  label: string;
+  icon: IconName;
+}
 
-/** Presentation details per product code. The backend does not store these. */
-const LOOK: Record<string, { emoji: string; from: string; to: string; category: string }> = {
-  'LAPTOP-PRO': { emoji: '💻', from: '#6366f1', to: '#8b5cf6', category: 'Computers' },
-  'MONITOR-27': { emoji: '🖥️', from: '#0ea5e9', to: '#6366f1', category: 'Computers' },
-  'MECH-KEYBOARD': { emoji: '⌨️', from: '#f97316', to: '#f43f5e', category: 'Accessories' },
-  'WIRELESS-MOUSE': { emoji: '🖱️', from: '#14b8a6', to: '#0ea5e9', category: 'Accessories' },
-  'USB-C-HUB': { emoji: '🔌', from: '#22c55e', to: '#14b8a6', category: 'Accessories' },
+const NAV: NavItem[] = [
+  { path: 'dashboard', label: 'Dashboard', icon: 'layout' },
+  { path: 'products', label: 'Products', icon: 'box' },
+  { path: 'orders', label: 'Orders', icon: 'receipt' },
+  { path: 'inventory', label: 'Inventory', icon: 'layers' },
+];
+
+const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
+  dashboard: { title: 'Dashboard', subtitle: 'Live view of orders and stock' },
+  products: { title: 'Products', subtitle: 'Browse the catalogue and place orders' },
+  orders: { title: 'Orders', subtitle: 'Every order and how it was resolved' },
+  inventory: { title: 'Inventory', subtitle: 'Stock levels across the warehouse' },
 };
-const FALLBACK = { emoji: '🛍️', from: '#64748b', to: '#334155', category: 'Other' };
 
 @Component({
   selector: 'app-root',
-  imports: [FormsModule, CurrencyPipe, DatePipe],
+  imports: [FormsModule, RouterOutlet, RouterLink, RouterLinkActive, IconComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="app">
+    <div class="shell">
       <aside class="sidebar">
-        <div class="brand"><span class="logo">S</span><span>Shelf</span></div>
+        <div class="brand">
+          <span class="logo">S</span>
+          <div>
+            <strong>Shelf</strong>
+            <small>Store console</small>
+          </div>
+        </div>
 
-        <nav class="nav">
-          @for (item of nav; track item.key) {
-            <button type="button" class="nav-item" [class.active]="view() === item.key"
-                    (click)="view.set(item.key)">
-              <span class="nav-icon">{{ item.icon }}</span>{{ item.label }}
-            </button>
+        <nav class="nav" aria-label="Main">
+          @for (item of nav; track item.path) {
+            <a class="nav-link" [routerLink]="'/' + item.path" routerLinkActive="active"
+               ariaCurrentWhenActive="page">
+              <app-icon [name]="item.icon" [size]="18" />
+              <span class="nav-label">{{ item.label }}</span>
+              @if (item.path === 'orders' && store.pendingCount() > 0) {
+                <span class="count num">{{ store.pendingCount() }}</span>
+              }
+            </a>
           }
         </nav>
 
-        <div class="side-card">
-          <span class="live-dot"></span>
+        <div class="side-foot">
+          <div class="avatar">A</div>
           <div>
-            <strong>Live</strong>
-            <div class="muted small">Updates every 2 seconds</div>
+            <strong>Store admin</strong>
+            <small>Demo environment</small>
           </div>
         </div>
       </aside>
 
-      <div class="main">
+      <div class="workspace">
         <header class="topbar">
-          <div>
-            <h1>{{ titles[view()] }}</h1>
-            <p class="muted">{{ subtitles[view()] }}</p>
+          <div class="title-block">
+            <h1>{{ page().title }}</h1>
+            <p class="muted">{{ page().subtitle }}</p>
           </div>
-          <input class="search" type="search" placeholder="Search products…"
-                 [ngModel]="query()" (ngModelChange)="query.set($event)">
+
+          <label class="search">
+            <app-icon name="search" [size]="16" />
+            <input type="search" placeholder="Search products or codes"
+                   [ngModel]="store.query()" (ngModelChange)="store.query.set($event)"
+                   aria-label="Search">
+          </label>
+
+          <span class="conn" [class.offline]="!store.online()" [attr.aria-live]="'polite'">
+            <span class="conn-dot"></span>
+            {{ store.online() ? 'Live' : 'Reconnecting' }}
+          </span>
         </header>
 
-        @if (message()) { <div class="toast ok">{{ message() }}</div> }
-        @if (error()) { <div class="toast bad">{{ error() }}</div> }
+        <main class="content">
+          <router-outlet />
+        </main>
+      </div>
 
-        @switch (view()) {
-
-          @case ('dashboard') {
-            <section class="kpis">
-              @for (k of kpis(); track k.label) {
-                <div class="kpi">
-                  <span class="kpi-icon" [style.background]="k.color">{{ k.icon }}</span>
-                  <div>
-                    <div class="muted small">{{ k.label }}</div>
-                    <div class="kpi-value">{{ k.value }}</div>
-                  </div>
-                </div>
-              }
-            </section>
-
-            <div class="split">
-              <section class="card">
-                <div class="card-head">
-                  <h2>Recent orders</h2>
-                  <button type="button" class="link" (click)="view.set('orders')">View all</button>
-                </div>
-                @if (orders().length === 0) { <p class="muted">No orders yet.</p> }
-                @for (o of orders().slice(0, 5); track o.id) {
-                  <div class="row-item">
-                    <span class="tile" [style.background]="gradient(o.productCode)">{{ emoji(o.productCode) }}</span>
-                    <div class="grow">
-                      <strong>{{ nameOf(o.productCode) }}</strong>
-                      <div class="muted small">Order #{{ o.id }} · qty {{ o.quantity }}</div>
-                    </div>
-                    <span [class]="badgeClass(o.status)">{{ o.status }}</span>
-                  </div>
-                }
-              </section>
-
-              <section class="card">
-                <div class="card-head">
-                  <h2>Low stock</h2>
-                  <button type="button" class="link" (click)="view.set('inventory')">Inventory</button>
-                </div>
-                @for (s of lowStock(); track s.productCode) {
-                  <div class="row-item">
-                    <span class="tile" [style.background]="gradient(s.productCode)">{{ emoji(s.productCode) }}</span>
-                    <div class="grow">
-                      <strong>{{ nameOf(s.productCode) }}</strong>
-                      <div class="muted small">{{ s.available }} left</div>
-                    </div>
-                    <span [class]="s.available === 0 ? 'badge rejected' : 'badge pending'">
-                      {{ s.available === 0 ? 'Out' : 'Low' }}
-                    </span>
-                  </div>
-                } @empty {
-                  <p class="muted">Everything is well stocked.</p>
-                }
-              </section>
-            </div>
-          }
-
-          @case ('products') {
-            <div class="chips">
-              @for (c of categories; track c) {
-                <button type="button" class="chip" [class.active]="category() === c"
-                        (click)="category.set(c)">{{ c }}</button>
-              }
-            </div>
-
-            <div class="product-grid">
-              @for (p of visibleProducts(); track p.code) {
-                <article class="product-card">
-                  <div class="product-art" [style.background]="gradient(p.code)">
-                    <span class="product-emoji">{{ emoji(p.code) }}</span>
-                    @if (stockFor(p.code) === 0) {
-                      <span class="stock-tag out">Sold out</span>
-                    } @else if (stockFor(p.code) !== null) {
-                      <span class="stock-tag">{{ stockFor(p.code) }} in stock</span>
-                    }
-                  </div>
-                  <div class="product-body">
-                    <div class="muted small">{{ categoryOf(p.code) }}</div>
-                    <h3>{{ p.name }}</h3>
-                    <div class="price">{{ p.price | currency }}</div>
-
-                    <div class="order-row">
-                      <div class="stepper">
-                        <button type="button" (click)="setQty(p.code, qtyFor(p.code) - 1)">−</button>
-                        <span>{{ qtyFor(p.code) }}</span>
-                        <button type="button" (click)="setQty(p.code, qtyFor(p.code) + 1)">+</button>
-                      </div>
-                      <button type="button" class="btn primary" (click)="order(p)">Order</button>
-                    </div>
-                  </div>
-                </article>
-              } @empty {
-                <p class="muted">No products match your search.</p>
-              }
-            </div>
-          }
-
-          @case ('orders') {
-            <div class="chips">
-              @for (f of statusFilters; track f) {
-                <button type="button" class="chip" [class.active]="orderFilter() === f"
-                        (click)="orderFilter.set(f)">{{ f }}</button>
-              }
-            </div>
-
-            <div class="split orders-split">
-              <section class="card list-card">
-                @for (o of visibleOrders(); track o.id) {
-                  <button type="button" class="row-item selectable" [class.selected]="selected()?.id === o.id"
-                          (click)="selectedId.set(o.id)">
-                    <span class="tile" [style.background]="gradient(o.productCode)">{{ emoji(o.productCode) }}</span>
-                    <div class="grow">
-                      <strong>{{ nameOf(o.productCode) }}</strong>
-                      <div class="muted small">#{{ o.id }} · {{ o.createdAt | date: 'shortTime' }}</div>
-                    </div>
-                    <span [class]="badgeClass(o.status)">{{ o.status }}</span>
-                  </button>
-                } @empty {
-                  <p class="muted pad">No orders here yet.</p>
-                }
-              </section>
-
-              <aside class="card detail-card">
-                @if (selected(); as o) {
-                  <div class="detail-art" [style.background]="gradient(o.productCode)">
-                    <span>{{ emoji(o.productCode) }}</span>
-                  </div>
-                  <h2>{{ nameOf(o.productCode) }}</h2>
-                  <span [class]="badgeClass(o.status)">{{ o.status }}</span>
-
-                  <dl class="facts">
-                    <dt>Order</dt><dd>#{{ o.id }}</dd>
-                    <dt>Quantity</dt><dd>{{ o.quantity }}</dd>
-                    <dt>Unit price</dt><dd>{{ priceOf(o.productCode) | currency }}</dd>
-                    <dt>Placed</dt><dd>{{ o.createdAt | date: 'medium' }}</dd>
-                  </dl>
-
-                  @if (o.reason) {
-                    <div class="reason">{{ o.reason }}</div>
-                  }
-
-                  <div class="total-row">
-                    <span>Total</span>
-                    <strong>{{ (priceOf(o.productCode) ?? 0) * o.quantity | currency }}</strong>
-                  </div>
-                } @else {
-                  <p class="muted">Select an order to see its details.</p>
-                }
-              </aside>
-            </div>
-          }
-
-          @case ('inventory') {
-            <section class="card">
-              <table class="table">
-                <thead>
-                  <tr><th>Product</th><th>Category</th><th>Available</th><th>Level</th><th>Status</th></tr>
-                </thead>
-                <tbody>
-                  @for (s of visibleStock(); track s.productCode) {
-                    <tr>
-                      <td>
-                        <div class="inline">
-                          <span class="tile small-tile" [style.background]="gradient(s.productCode)">{{ emoji(s.productCode) }}</span>
-                          {{ nameOf(s.productCode) }}
-                        </div>
-                      </td>
-                      <td class="muted">{{ categoryOf(s.productCode) }}</td>
-                      <td><strong>{{ s.available }}</strong></td>
-                      <td>
-                        <div class="meter"><span [style.width.%]="levelPercent(s.available)"
-                             [class.low]="s.available > 0 && s.available <= 5" [class.out]="s.available === 0"></span></div>
-                      </td>
-                      <td>
-                        <span [class]="s.available === 0 ? 'badge rejected' : (s.available <= 5 ? 'badge pending' : 'badge confirmed')">
-                          {{ s.available === 0 ? 'Out of stock' : (s.available <= 5 ? 'Low' : 'In stock') }}
-                        </span>
-                      </td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </section>
-          }
+      <div class="toast-host" aria-live="polite">
+        @for (t of toasts.toasts(); track t.id) {
+          <div class="toast" role="status" [attr.data-kind]="t.kind" [class.leaving]="t.leaving">
+            <span>{{ t.text }}</span>
+            <button type="button" class="icon-btn" (click)="toasts.dismiss(t.id)" aria-label="Dismiss notification">
+              <app-icon name="x" [size]="14" />
+            </button>
+          </div>
         }
       </div>
     </div>
   `,
-  styles: [],
-})
-export class App implements OnInit, OnDestroy {
-  private readonly api = inject(ApiService);
-  private pollHandle: ReturnType<typeof setInterval> | undefined;
+  styles: [`
+    .shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
 
-  readonly nav: { key: View; label: string; icon: string }[] = [
-    { key: 'dashboard', label: 'Dashboard', icon: '▦' },
-    { key: 'products', label: 'Products', icon: '◫' },
-    { key: 'orders', label: 'Orders', icon: '☰' },
-    { key: 'inventory', label: 'Inventory', icon: '▤' },
-  ];
-  readonly titles: Record<View, string> = {
-    dashboard: 'Dashboard', products: 'Products', orders: 'Orders', inventory: 'Inventory',
-  };
-  readonly subtitles: Record<View, string> = {
-    dashboard: 'Orders flow through Kafka and stock is reserved in real time.',
-    products: 'Pick a product, choose a quantity, and place an order.',
-    orders: 'Every order and its outcome from inventory.',
-    inventory: 'Stock levels across the warehouse.',
-  };
-  readonly categories = ['All', 'Computers', 'Accessories'];
-  readonly statusFilters = ['All', 'PENDING', 'CONFIRMED', 'REJECTED'];
-
-  readonly view = signal<View>('dashboard');
-  readonly products = signal<Product[]>([]);
-  readonly orders = signal<Order[]>([]);
-  readonly stock = signal<StockItem[]>([]);
-  readonly query = signal('');
-  readonly category = signal('All');
-  readonly orderFilter = signal('All');
-  readonly selectedId = signal<number | null>(null);
-  readonly message = signal('');
-  readonly error = signal('');
-  private readonly quantities = signal<Record<string, number>>({});
-
-  readonly visibleProducts = computed(() => {
-    const q = this.query().trim().toLowerCase();
-    const cat = this.category();
-    return this.products().filter((p) =>
-      (cat === 'All' || this.categoryOf(p.code) === cat) &&
-      (!q || p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q)));
-  });
-
-  readonly visibleOrders = computed(() => {
-    const f = this.orderFilter();
-    return f === 'All' ? this.orders() : this.orders().filter((o) => o.status === f);
-  });
-
-  readonly visibleStock = computed(() => {
-    const q = this.query().trim().toLowerCase();
-    return this.stock().filter((s) => !q || s.productCode.toLowerCase().includes(q));
-  });
-
-  readonly selected = computed<Order | null>(() => {
-    const id = this.selectedId();
-    return this.orders().find((o) => o.id === id) ?? this.orders()[0] ?? null;
-  });
-
-  readonly lowStock = computed(() => this.stock().filter((s) => s.available <= 5));
-
-  readonly kpis = computed(() => {
-    const all = this.orders();
-    return [
-      { label: 'Total orders', value: all.length, icon: '🧾', color: '#eef2ff' },
-      { label: 'Confirmed', value: all.filter((o) => o.status === 'CONFIRMED').length, icon: '✅', color: '#ecfdf5' },
-      { label: 'Rejected', value: all.filter((o) => o.status === 'REJECTED').length, icon: '⛔', color: '#fef2f2' },
-      { label: 'Units in stock', value: this.stock().reduce((n, s) => n + s.available, 0), icon: '📦', color: '#fffbeb' },
-    ];
-  });
-
-  ngOnInit(): void {
-    this.api.products().subscribe({
-      next: (list) => this.products.set(list),
-      error: () => this.error.set('Could not load products. Is the backend running?'),
-    });
-    this.refresh();
-    this.pollHandle = setInterval(() => this.refresh(), 2000);
-  }
-
-  ngOnDestroy(): void {
-    if (this.pollHandle !== undefined) {
-      clearInterval(this.pollHandle);
+    /* Sidebar */
+    .sidebar {
+      position: sticky; top: 0; height: 100vh;
+      display: flex; flex-direction: column; gap: 24px;
+      padding: 22px 14px; background: var(--surface);
+      border-right: 1px solid var(--line);
     }
-  }
+    .brand { display: flex; align-items: center; gap: 12px; padding: 0 10px; }
+    .brand strong { display: block; font-size: 16px; line-height: 1.2; }
+    .brand small { color: var(--muted); font-size: 12px; }
+    .logo {
+      width: 36px; height: 36px; border-radius: 11px;
+      display: grid; place-items: center;
+      background: linear-gradient(135deg, #6366f1, #4338ca);
+      color: #fff; font-weight: 800; font-size: 17px;
+      box-shadow: 0 4px 12px rgba(79, 70, 229, 0.35);
+    }
 
-  qtyFor(code: string): number {
-    return this.quantities()[code] ?? 1;
-  }
+    .nav { display: flex; flex-direction: column; gap: 2px; }
+    .nav-link {
+      position: relative;
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 12px; border-radius: 11px;
+      color: var(--ink-2); text-decoration: none; font-weight: 500;
+      transition: background-color 0.2s var(--ease), color 0.2s var(--ease);
+    }
+    .nav-link:hover { background: var(--surface-2); color: var(--ink); }
+    .nav-link.active { background: var(--brand-50); color: var(--brand); font-weight: 600; }
+    .nav-link.active::before {
+      content: ''; position: absolute; left: -14px; top: 10px; bottom: 10px;
+      width: 3px; border-radius: 0 3px 3px 0; background: var(--brand);
+      animation: fade-in 0.3s var(--ease) both;
+    }
+    .nav-label { flex: 1; }
+    .count {
+      min-width: 22px; padding: 1px 7px; border-radius: 999px; text-align: center;
+      background: var(--warn-50); color: var(--warn); font-size: 12px; font-weight: 700;
+      animation: pop 0.35s var(--ease-spring) both;
+    }
+    @keyframes pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
 
-  setQty(code: string, value: number): void {
-    const clamped = Math.min(100, Math.max(1, value));
-    this.quantities.update((q) => ({ ...q, [code]: clamped }));
-  }
+    .side-foot {
+      margin-top: auto; display: flex; align-items: center; gap: 12px;
+      padding: 12px; border-radius: 12px; background: var(--surface-2);
+    }
+    .side-foot strong { display: block; font-size: 13px; }
+    .side-foot small { color: var(--muted); font-size: 12px; }
+    .avatar {
+      width: 34px; height: 34px; border-radius: 50%;
+      display: grid; place-items: center;
+      background: var(--ink); color: #fff; font-weight: 600;
+    }
 
-  order(product: Product): void {
-    this.message.set('');
-    this.error.set('');
-    const quantity = this.qtyFor(product.code);
-    this.api.createOrder({ productCode: product.code, quantity }).subscribe({
-      next: (created) => {
-        this.message.set(`Order #${created.id} placed: ${quantity} × ${product.name}. Checking stock…`);
-        this.refresh();
-      },
-      error: (err) => this.error.set(err?.error?.message ?? 'Order failed.'),
-    });
-  }
+    /* Workspace */
+    .workspace { min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      position: sticky; top: 0; z-index: 5;
+      display: flex; align-items: center; gap: 20px;
+      padding: 18px 32px;
+      background: rgba(245, 246, 250, 0.85);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+    }
+    .title-block { min-width: 0; flex: 1; }
+    .title-block p { font-size: 13px; margin-top: 2px; }
 
-  emoji(code: string): string {
-    return (LOOK[code] ?? FALLBACK).emoji;
-  }
+    .search {
+      display: flex; align-items: center; gap: 8px;
+      width: 300px; padding: 0 14px; height: 40px;
+      border: 1px solid var(--line); border-radius: 12px;
+      background: var(--surface); color: var(--muted);
+      transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+    }
+    .search:focus-within { border-color: var(--brand); box-shadow: 0 0 0 4px var(--brand-50); }
+    .search input {
+      flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+      color: var(--ink); font-size: 14px;
+    }
 
-  gradient(code: string): string {
-    const look = LOOK[code] ?? FALLBACK;
-    return `linear-gradient(135deg, ${look.from}, ${look.to})`;
-  }
+    .conn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--ok-50); color: var(--ok); font-size: 13px; font-weight: 600;
+    }
+    .conn-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
+      animation: pulse 2s ease-in-out infinite;
+    }
+    .conn.offline { background: var(--warn-50); color: var(--warn); }
+    .conn.offline .conn-dot { background: var(--warn); }
 
-  categoryOf(code: string): string {
-    return (LOOK[code] ?? FALLBACK).category;
-  }
+    .content { padding: 28px 32px 56px; }
 
-  nameOf(code: string): string {
-    return this.products().find((p) => p.code === code)?.name ?? code;
-  }
+    /* Toasts */
+    .toast-host {
+      position: fixed; right: 24px; bottom: 24px; z-index: 50;
+      display: flex; flex-direction: column; gap: 10px; align-items: flex-end;
+    }
 
-  priceOf(code: string): number | null {
-    return this.products().find((p) => p.code === code)?.price ?? null;
-  }
+    /* Responsive */
+    @media (max-width: 1100px) {
+      .search { width: 220px; }
+    }
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; }
+      .sidebar {
+        position: sticky; top: 0; height: auto; z-index: 10;
+        flex-direction: row; align-items: center; gap: 12px;
+        padding: 10px 12px; overflow-x: auto;
+      }
+      .brand small, .side-foot { display: none; }
+      .nav { flex-direction: row; }
+      .nav-link { white-space: nowrap; padding: 8px 12px; }
+      .nav-link.active::before { display: none; }
+      .topbar { flex-wrap: wrap; padding: 14px 16px; }
+      .search { order: 3; width: 100%; }
+      .content { padding: 20px 16px 48px; }
+    }
+  `],
+})
+export class App {
+  readonly store = inject(StoreService);
+  readonly toasts = inject(ToastService);
+  private readonly router = inject(Router);
 
-  /** Available units for a product, or null if inventory has not loaded it yet. */
-  stockFor(code: string): number | null {
-    const item = this.stock().find((s) => s.productCode === code);
-    return item ? item.available : null;
-  }
+  readonly nav = NAV;
 
-  levelPercent(available: number): number {
-    return Math.min(100, Math.round((available / 50) * 100));
-  }
+  private readonly url = toSignal(
+    this.router.events.pipe(
+      filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+      map((e) => e.urlAfterRedirects),
+    ),
+    { initialValue: this.router.url },
+  );
 
-  badgeClass(status: string): string {
-    return 'badge ' + status.toLowerCase();
-  }
-
-  private refresh(): void {
-    this.api.orders().subscribe({ next: (list) => this.orders.set(list), error: () => {} });
-    this.api.inventory().subscribe({ next: (list) => this.stock.set(list), error: () => {} });
-  }
+  readonly page = computed(
+    () => PAGE_TITLES[this.url().split('/')[1] ?? ''] ?? PAGE_TITLES['dashboard'],
+  );
 }
