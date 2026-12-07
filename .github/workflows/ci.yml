@@ -40,6 +40,7 @@ jobs:
           node-version: '22'
 
       - run: npm install
+      - run: npm test
       - run: npm run build
 
   docker:

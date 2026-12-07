@@ -176,8 +176,26 @@ interface Kpi {
     @media (max-width: 1100px) {
       .kpis { grid-template-columns: repeat(2, 1fr); }
     }
+    .grid-2 > * { min-width: 0; }
+
     @media (max-width: 860px) {
       .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      .kpis { grid-template-columns: 1fr 1fr; gap: 12px; }
+      .kpi-value { font-size: 24px; }
+      .pipeline { flex-direction: column; }
+      .connector { width: 2px; height: 16px; margin-left: 24px; }
+      .connector span {
+        background: linear-gradient(180deg, transparent, var(--brand), transparent);
+        background-size: 100% 24px; background-repeat: repeat-y;
+        animation-name: flow-y;
+      }
+      .stage { flex-direction: row; align-items: center; justify-content: space-between; }
+    }
+    @keyframes flow-y {
+      from { background-position: 0 0; }
+      to { background-position: 0 24px; }
     }
   `],
 })
